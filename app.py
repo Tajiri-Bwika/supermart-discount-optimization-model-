@@ -195,6 +195,19 @@ total_profit = float(filtered["Profit"].sum())
 weighted_discount = float(np.average(filtered["Discount"], weights=filtered["Sales"]))
 profit_margin = total_profit / total_sales
 expected_profit_lift = float(recommendations["Expected Profit Lift"].sum())
+category_data = category_summary(filtered)
+discount_data = pricing_summary(filtered)
+monthly = (
+    filtered.set_index("Order Date")
+    .resample("MS")
+    .agg(Sales=("Sales", "sum"), Profit=("Profit", "sum"))
+    .reset_index()
+)
+weighted_recommended_discount = float(
+    np.average(recommendations["Recommended Discount"], weights=recommendations["Current Sales"])
+)
+top_recommendation_segments = recommendations["Segment"].head(3).tolist()
+action_counts = recommendations["Action"].value_counts()
 
 metric_columns = st.columns(5)
 metric_columns[0].metric("Sales", currency(total_sales))
@@ -207,8 +220,9 @@ metric_columns[4].metric(
     percent(expected_profit_lift / total_profit),
 )
 
-overview_tab, elasticity_tab, recommendation_tab, scenario_tab, method_tab = st.tabs(
+summary_tab, overview_tab, elasticity_tab, recommendation_tab, scenario_tab, method_tab = st.tabs(
     [
+        "Executive Summary",
         "Pricing Analytics",
         "Elasticity",
         "Recommendations",
@@ -217,16 +231,75 @@ overview_tab, elasticity_tab, recommendation_tab, scenario_tab, method_tab = st.
     ]
 )
 
-with overview_tab:
-    category_data = category_summary(filtered)
-    discount_data = pricing_summary(filtered)
-    monthly = (
-        filtered.set_index("Order Date")
-        .resample("MS")
-        .agg(Sales=("Sales", "sum"), Profit=("Profit", "sum"))
-        .reset_index()
+with summary_tab:
+    st.subheader("Business problem")
+    st.markdown(
+        """
+        Supermart uses discounts to drive grocery sales, but unmanaged discounting can
+        erode profit faster than it grows demand. The business needs a repeatable way to
+        identify which categories are over-discounted, estimate how customers respond to
+        price changes, and recommend discount levels that protect margin.
+        """
     )
 
+    summary_columns = st.columns(4)
+    summary_columns[0].metric("Current avg. discount", percent(weighted_discount))
+    summary_columns[1].metric(
+        "Recommended avg. discount",
+        percent(weighted_recommended_discount),
+        percent(weighted_recommended_discount - weighted_discount),
+    )
+    summary_columns[2].metric(
+        "Segments to reduce",
+        int(action_counts.get("Reduce", 0)),
+        f"of {len(recommendations)}",
+    )
+    summary_columns[3].metric(
+        "Guarded profit lift",
+        currency(expected_profit_lift),
+        percent(expected_profit_lift / total_profit),
+    )
+
+    st.subheader("Key insights")
+    st.markdown(
+        f"""
+        - The filtered dataset contains **{len(filtered):,} usable transactions** across
+          **{filtered['Category'].nunique()} categories** and
+          **{filtered['Sub Category'].nunique()} sub-categories**.
+        - Current sales-weighted discounting is **{weighted_discount:.1%}**, while the
+          guarded recommendation averages **{weighted_recommended_discount:.1%}**.
+        - Under the current controls, the model recommends **reducing discounts in
+          {int(action_counts.get('Reduce', 0))} segments** because observed demand appears
+          relatively inelastic after accounting for profit.
+        - The largest modeled opportunities are:
+          **{', '.join(top_recommendation_segments)}**.
+        """
+    )
+
+    st.subheader("Business recommendations")
+    st.markdown(
+        f"""
+        1. **Pilot discount reductions first.** Start with the top opportunity segments
+           and cap changes at **{max_discount_change:.0%}** per pricing cycle.
+        2. **Keep the profit floor active.** Maintain at least
+           **{min_profit_retention:.0%}** of current segment profit before approving a
+           recommendation.
+        3. **Move away from blanket promotions.** Use segment-level discount rules so
+           high-margin or inelastic products are not discounted as aggressively as truly
+           price-sensitive products.
+        4. **Improve experiment data capture.** Add SKU, units sold, regular unit price,
+           promotion campaign, and competitor price fields so the next version can estimate
+           causal elasticity instead of a demand proxy.
+        """
+    )
+
+    st.info(
+        "This is a prescriptive pricing project, so the headline business measures are "
+        "profit lift, margin protection, and guardrail compliance rather than model "
+        "accuracy scores."
+    )
+
+with overview_tab:
     left, right = st.columns(2)
     with left:
         st.subheader("Sales and profit by category")
